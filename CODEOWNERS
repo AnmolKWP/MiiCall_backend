@@ -1,0 +1,14 @@
+# CODEOWNERS — KWP-inc
+# This file enforces required reviewers for PRs targeting protected branches.
+#
+# HOW IT WORKS:
+# - GitHub matches file paths in PRs against patterns below
+# - Matched owners are automatically requested as reviewers
+# - With "Require review from Code Owners" enabled, their approval is mandatory
+#
+# INSTRUCTIONS:
+# Replace @KWP-inc/senior-devs with your actual GitHub team slug
+# Replace @cto-username with the CTO's actual GitHub username
+
+# Default — applies to all files in all PRs
+*   @KWP-inc/senior-devs @cto-username
