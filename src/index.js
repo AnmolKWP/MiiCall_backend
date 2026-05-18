@@ -33,18 +33,18 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // DB Connection - With Local Fallback
 const connectDB = async () => {
+  try {
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
+    console.log('✅ Connected to MongoDB Atlas');
+  } catch (err) {
+    console.error('⚠️ Atlas Connection Failed, trying Local MongoDB...');
     try {
-        await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
-        console.log('✅ Connected to MongoDB Atlas');
-    } catch (err) {
-        console.error('⚠️ Atlas Connection Failed, trying Local MongoDB...');
-        try {
-            await mongoose.connect(localMongoUri);
-            console.log('✅ Connected to Local MongoDB');
-        } catch (localErr) {
-            console.error('❌ ALL Database connections failed:', localErr);
-        }
+      await mongoose.connect(localMongoUri);
+      console.log('✅ Connected to Local MongoDB');
+    } catch (localErr) {
+      console.error('❌ ALL Database connections failed:', localErr);
     }
+  }
 };
 
 connectDB();
@@ -64,23 +64,29 @@ io.on('connection', (socket) => {
     if (!roomParticipants[roomId]) {
       roomParticipants[roomId] = [];
     }
-    
+
+    const existingParticipants = roomParticipants[roomId].filter(participant => participant.id !== socket.id);
     roomParticipants[roomId].push({ id: socket.id, name: userName });
 
     // --- SYNC WITH DATABASE ---
     try {
-        const participantIdentity = (userId && mongoose.Types.ObjectId.isValid(userId)) ? userId : userName;
+      const participantIdentity = (userId && mongoose.Types.ObjectId.isValid(userId)) ? userId : userName;
 
-        await Meeting.findOneAndUpdate(
-            { meetingCode: roomId },
-            { $addToSet: { participants: participantIdentity } }
-        );
-        console.log(`✅ DB Updated: Added ${participantIdentity} to meeting ${roomId}`);
+      await Meeting.findOneAndUpdate(
+        { meetingCode: roomId },
+        { $addToSet: { participants: participantIdentity } }
+      );
+      console.log(`✅ DB Updated: Added ${participantIdentity} to meeting ${roomId}`);
     } catch (err) {
-        console.error('❌ DB Update Error (Join):', err);
+      console.error('❌ DB Update Error (Join):', err);
     }
 
-    socket.to(roomId).emit('user-joined', socket.id);
+    socket.emit('existing-users', existingParticipants);
+    socket.to(roomId).emit('user-joined', {
+      socketId: socket.id,
+      userId: userId || userName,
+      userName
+    });
 
     io.to(roomId).emit('update-participants', {
       count: roomParticipants[roomId].length,
@@ -92,6 +98,7 @@ io.on('connection', (socket) => {
     io.to(data.targetId).emit('offer', {
       offer: data.offer,
       senderId: socket.id,
+      userId: socket.dbUserId || socket.userName,
       senderName: data.senderName
     });
   });
@@ -99,14 +106,16 @@ io.on('connection', (socket) => {
   socket.on('answer', (data) => {
     io.to(data.targetId).emit('answer', {
       answer: data.answer,
-      senderId: socket.id
+      senderId: socket.id,
+      userId: socket.dbUserId || socket.userName
     });
   });
 
   socket.on('candidate', (data) => {
     io.to(data.targetId).emit('candidate', {
       candidate: data.candidate,
-      senderId: socket.id
+      senderId: socket.id,
+      userId: socket.dbUserId || socket.userName
     });
   });
 
@@ -122,18 +131,18 @@ io.on('connection', (socket) => {
     const roomId = socket.roomId;
     if (roomId && roomParticipants[roomId]) {
       roomParticipants[roomId] = roomParticipants[roomId].filter(p => p.id !== socket.id);
-      
+
       // --- SYNC WITH DATABASE ---
       try {
-          const participantIdentity = (socket.dbUserId && mongoose.Types.ObjectId.isValid(socket.dbUserId)) ? socket.dbUserId : socket.userName;
-          
-          await Meeting.findOneAndUpdate(
-              { meetingCode: roomId },
-              { $pull: { participants: participantIdentity } }
-          );
-          console.log(`✅ DB Updated: Removed ${participantIdentity} from meeting ${roomId}`);
+        const participantIdentity = (socket.dbUserId && mongoose.Types.ObjectId.isValid(socket.dbUserId)) ? socket.dbUserId : socket.userName;
+
+        await Meeting.findOneAndUpdate(
+          { meetingCode: roomId },
+          { $pull: { participants: participantIdentity } }
+        );
+        console.log(`✅ DB Updated: Removed ${participantIdentity} from meeting ${roomId}`);
       } catch (err) {
-          console.error('❌ DB Update Error (Leave):', err);
+        console.error('❌ DB Update Error (Leave):', err);
       }
 
       socket.to(roomId).emit('user-left', socket.id);
