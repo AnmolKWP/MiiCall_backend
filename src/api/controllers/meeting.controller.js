@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 exports.create = async (req, res, next) => {
   try {
     console.log('📅 Incoming Meeting Creation Request:', req.body);
-    const { title, description, date, time, duration, type, image, userId, meetingCode: providedCode, passcode: providedPass } = req.body;
+    const { title, description, date, time, duration, type, image, userId, meetingCode: providedCode, passcode: providedPass, startTimestamp } = req.body;
     
     const meetingCode = providedCode || Math.random().toString(36).substring(2, 8).toUpperCase();
     const passcode = providedPass || Math.floor(100000 + Math.random() * 900000).toString();
@@ -35,7 +35,8 @@ exports.create = async (req, res, next) => {
       image,
       creator: (userId && mongoose.Types.ObjectId.isValid(userId)) ? userId : undefined,
       meetingCode,
-      passcode
+      passcode,
+      startTimestamp
     });
 
     await meeting.save();
@@ -106,32 +107,39 @@ exports.validate = async (req, res, next) => {
 
     // Parse meeting date and time
     // date: YYYY-MM-DD, time: HH:MM AM/PM or HH:MM
-    let hours = 0;
-    let minutes = 0;
-    
-    // Normalize time string: replace special spaces and make uppercase
-    const normalizedTime = meeting.time.replace(/\s+/g, ' ').trim().toUpperCase();
-
-    if (normalizedTime.includes(':')) {
-      const parts = normalizedTime.split(':');
-      hours = parseInt(parts[0], 10);
-      
-      // Handle "MM AM/PM" or "MM"
-      const minutesPart = parts[1];
-      if (minutesPart.includes(' ')) {
-        const subParts = minutesPart.split(' ');
-        minutes = parseInt(subParts[0], 10);
-        const modifier = subParts[1];
-        if (modifier === 'PM' && hours !== 12) hours += 12;
-        if (modifier === 'AM' && hours === 12) hours = 0;
-      } else {
-        minutes = parseInt(minutesPart, 10);
-      }
-    }
-
-    const startTime = new Date(`${meeting.date}T${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:00`);
+    let startTime, endTime;
     const durationMin = parseInt(meeting.duration || '0', 10);
-    const endTime = new Date(startTime.getTime() + durationMin * 60 * 1000);
+
+    if (meeting.startTimestamp) {
+      // Robust Timezone Independent validation
+      startTime = new Date(meeting.startTimestamp);
+      endTime = new Date(meeting.startTimestamp + durationMin * 60 * 1000);
+    } else {
+      // Legacy Fallback (Relies on Server Timezone)
+      let hours = 0;
+      let minutes = 0;
+      
+      const normalizedTime = meeting.time.replace(/\s+/g, ' ').trim().toUpperCase();
+
+      if (normalizedTime.includes(':')) {
+        const parts = normalizedTime.split(':');
+        hours = parseInt(parts[0], 10);
+        
+        const minutesPart = parts[1];
+        if (minutesPart.includes(' ')) {
+          const subParts = minutesPart.split(' ');
+          minutes = parseInt(subParts[0], 10);
+          const modifier = subParts[1];
+          if (modifier === 'PM' && hours !== 12) hours += 12;
+          if (modifier === 'AM' && hours === 12) hours = 0;
+        } else {
+          minutes = parseInt(minutesPart, 10);
+        }
+      }
+
+      startTime = new Date(`${meeting.date}T${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:00`);
+      endTime = new Date(startTime.getTime() + durationMin * 60 * 1000);
+    }
 
     console.log(`🕒 Validation Check:`);
     console.log(`   Real Now: ${now.toString()}`);
@@ -139,8 +147,8 @@ exports.validate = async (req, res, next) => {
     console.log(`   Meeting Date: ${meeting.date}`);
     console.log(`   Meeting Window: ${startTime.toLocaleTimeString()} to ${endTime.toLocaleTimeString()}`);
 
-    // Check Date
-    if (meeting.date !== todayStr) {
+    // Check Date (Only if not using absolute timestamp)
+    if (!meeting.startTimestamp && meeting.date !== todayStr) {
       return res.status(403).json({ 
         error: `Meeting is scheduled for ${meeting.date}. You can only join on the scheduled day (Today is ${todayStr}).` 
       });

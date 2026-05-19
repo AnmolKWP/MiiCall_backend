@@ -12,6 +12,7 @@ const meetingSchema = new mongoose.Schema({
   participants: [{ type: mongoose.Schema.Types.Mixed }],
   meetingCode: { type: String, unique: true },
   passcode: { type: String },
+  startTimestamp: { type: Number },
 }, { timestamps: true });
 
 module.exports = mongoose.model('Meeting', meetingSchema);
