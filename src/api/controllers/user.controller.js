@@ -100,5 +100,14 @@ exports.deleteEducation = async (req, res, next) => {
 };
 
 exports.getTimeline = async (req, res, next) => {
-  res.json([]);
+  try {
+    const Post = require('../models/post.model');
+    const posts = await Post.find()
+      .populate('author', 'name email avatar')
+      .sort({ createdAt: -1 })
+      .exec();
+    res.json(posts);
+  } catch (error) {
+    next(error);
+  }
 };
